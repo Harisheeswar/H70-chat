@@ -5,8 +5,8 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "start": "node repair.js",
-    "dev": "nodemon --ignore db.json --ignore uploads/ repair.js"
+    "start": "node index.js",
+    "dev": "nodemon --ignore db.json --ignore uploads/ index.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
