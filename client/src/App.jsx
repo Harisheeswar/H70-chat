@@ -4788,7 +4788,7 @@ export default function App() {
                               gamePartnerRef.current = currentChat.id;
                               setGamePartner(currentChat.id);
                               setLudoPlayerColor('R');
-                              socketRef.current?.emit('game-action-invite', { gameId: 'ludo', recipientId: gamePartner, gameName: 'Ludo' });
+                              socketRef.current?.emit('game-action-invite', { gameId: 'ludo', recipientId: currentChat.id, gameName: 'Ludo' });
                               alert(`Sent Ludo invitation to ${currentChat.nickname}!`);
                             }}>
                               Invite DM Contact
@@ -4942,7 +4942,7 @@ export default function App() {
                               gamePartnerRef.current = currentChat.id;
                               setGamePartner(currentChat.id);
                               setChessPlayerColor('w');
-                              socketRef.current?.emit('game-action-invite', { gameId: 'chess', recipientId: gamePartner, gameName: 'Chess' });
+                              socketRef.current?.emit('game-action-invite', { gameId: 'chess', recipientId: currentChat.id, gameName: 'Chess' });
                               alert(`Sent Chess invitation to ${currentChat.nickname}!`);
                             }}>
                               Invite DM Contact
