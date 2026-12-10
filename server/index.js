@@ -833,7 +833,7 @@ io.on('connection', async (socket) => {
     if (!user) return;
 
     const sender = await db.getUserById(user.id);
-    const recipient = await db.getUserById(recipientId);
+    const recipient = await db.getUserById(recipientId) || activeSockets.get(activeUsers.get(recipientId));
     if (!recipient) return;
 
     // Generate standard sorted chat key for the two users
@@ -846,7 +846,7 @@ io.on('connection', async (socket) => {
     }
 
     // Determine mutual friendship status
-    const senderAddedRecipient = sender.friends && sender.friends.includes(recipientId);
+    const senderAddedRecipient = sender?.friends?.includes(recipientId);
     const recipientAddedSender = recipient.friends && recipient.friends.includes(user.id);
     const isMutualFriends = senderAddedRecipient && recipientAddedSender;
 
@@ -926,6 +926,9 @@ io.on('connection', async (socket) => {
     const user = activeSockets.get(socket.id);
     if (!user) return;
 
+    if (typeof chatKey !== 'string' || !chatKey.split('-').includes(user.id)) return;
+    const original = db.getMessages({ chatKey }).find(m => m.id === msgId);
+    if (!original || original.senderId !== user.id) return;
     const updated = await db.updateMessageContent(msgId, content);
     if (updated) {
       const parts = chatKey.split('-');
@@ -946,6 +949,9 @@ io.on('connection', async (socket) => {
     const user = activeSockets.get(socket.id);
     if (!user) return;
 
+    if (typeof chatKey !== 'string' || !chatKey.split('-').includes(user.id)) return;
+    const original = db.getMessages({ chatKey }).find(m => m.id === msgId);
+    if (!original || original.recipientId !== user.id) return;
     const updated = await db.updateMessageViews(msgId, viewsRemaining);
     if (updated) {
       const parts = chatKey.split('-');
@@ -965,7 +971,7 @@ io.on('connection', async (socket) => {
   // Mark direct messages as read
   socket.on('mark-message-read', async ({ chatKey }) => {
     const user = activeSockets.get(socket.id);
-    if (!user || !chatKey) return;
+    if (!user || typeof chatKey !== 'string' || !chatKey.split('-').includes(user.id)) return;
 
     const updatedMessages = await db.markMessagesAsRead(chatKey, user.id);
     socket.emit('direct-history-updated', { chatKey, messages: updatedMessages });
@@ -1001,6 +1007,8 @@ io.on('connection', async (socket) => {
   socket.on('toggle-reaction', async ({ messageId, emoji, roomId, chatKey }) => {
     const user = activeSockets.get(socket.id);
     if (!user) return;
+    if (roomId ? !socket.rooms.has(roomId) : typeof chatKey !== 'string' || !chatKey.split('-').includes(user.id)) return;
+    if (!db.getMessages(roomId ? { roomId } : { chatKey }).some(m => m.id === messageId)) return;
     const updated = await db.toggleReaction(messageId, user.id, emoji);
     if (!updated) return;
 
