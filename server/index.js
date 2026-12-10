@@ -1028,13 +1028,19 @@ io.on('connection', async (socket) => {
   // ----------------------------------------------------
 
   // 1-on-1 Calling
-  socket.on('call-user', async ({ to, offer, type }) => {
+  socket.on('call-user', async ({ to, offer, type, roomCall }) => {
     const fromUser = activeSockets.get(socket.id);
     if (!fromUser) return;
 
+    if (roomCall) {
+      const target = io.sockets.sockets.get(to);
+      const shared = [...socket.rooms].some(r => r.startsWith('call-') && target?.rooms.has(r));
+      if (shared) target.emit('call-made', { offer, from: fromUser.id, fromSocketId: socket.id, fromNickname: fromUser.nickname, type, roomCall: true });
+      return;
+    }
     const sender = await db.getUserById(fromUser.id);
     const recipient = await db.getUserById(to);
-    if (!recipient || !sender) return;
+    if (!recipient || !sender) return socket.emit('call-error', { error: 'Calls require registered members.' });
 
     const senderAddedRecipient = sender.friends && sender.friends.includes(to);
     const recipientAddedSender = recipient.friends && recipient.friends.includes(fromUser.id);
@@ -1052,10 +1058,16 @@ io.on('connection', async (socket) => {
         fromNickname: fromUser.nickname,
         type // 'audio' or 'video'
       });
-    }
+    } else socket.emit('call-error', { error: 'User is offline.' });
   });
 
-  socket.on('make-answer', async ({ to, answer }) => {
+  socket.on('make-answer', async ({ to, answer, roomCall }) => {
+    if (!activeSockets.has(socket.id)) return;
+    if (roomCall) {
+      const target = io.sockets.sockets.get(to);
+      if ([...socket.rooms].some(r => r.startsWith('call-') && target?.rooms.has(r))) target.emit('answer-made', { answer, socket: socket.id, fromSocketId: socket.id, roomCall: true });
+      return;
+    }
     const targetSocketId = activeUsers.get(to);
     if (targetSocketId) {
       io.to(targetSocketId).emit('answer-made', {
@@ -1065,7 +1077,13 @@ io.on('connection', async (socket) => {
     }
   });
 
-  socket.on('ice-candidate', async ({ to, candidate }) => {
+  socket.on('ice-candidate', async ({ to, candidate, roomCall }) => {
+    if (!activeSockets.has(socket.id)) return;
+    if (roomCall) {
+      const target = io.sockets.sockets.get(to);
+      if ([...socket.rooms].some(r => r.startsWith('call-') && target?.rooms.has(r))) target.emit('ice-candidate', { candidate, socket: socket.id, fromSocketId: socket.id, roomCall: true });
+      return;
+    }
     const targetSocketId = activeUsers.get(to);
     if (targetSocketId) {
       io.to(targetSocketId).emit('ice-candidate', {
@@ -1144,6 +1162,9 @@ io.on('connection', async (socket) => {
   });
 
   // Disconnection cleanup
+  socket.on('disconnecting', () => {
+    for (const room of socket.rooms) if (room.startsWith('call-')) socket.to(room).emit('user-left-room-call', { socketId: socket.id });
+  });
   socket.on('disconnect', async () => {
     const user = activeSockets.get(socket.id);
     if (user) {
