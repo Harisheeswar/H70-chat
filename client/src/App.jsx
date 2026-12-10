@@ -153,6 +153,8 @@ export default function App() {
   const [activeToast, setActiveToast] = useState(null);
   const [roomSearchInput, setRoomSearchInput] = useState('');
   const [selectedGame, setSelectedGame] = useState(null);
+  const [gamePartner, setGamePartner] = useState(null);
+  const gamePartnerRef = useRef(null);
   const [gameSearchQuery, setGameSearchQuery] = useState('');
   const [receivedGameInvite, setReceivedGameInvite] = useState(null); // { senderId, senderNickname, gameId, gameName }
   const [multiplayerGameRoom, setMultiplayerGameRoom] = useState(null); // { opponentId, opponentNickname, myColor, active: boolean }
@@ -1285,7 +1287,8 @@ export default function App() {
       setReceivedGameInvite({ gameId, gameName, senderId, senderNickname });
     });
 
-    socket.on('game-action-sync-receive', ({ gameId, gameState }) => {
+    socket.on('game-action-sync-receive', ({ gameId, gameState, senderId }) => {
+      if (senderId !== gamePartnerRef.current) return;
       if (gameId === 'chess') {
         if (gameState.board) setChessBoard(gameState.board);
         if (gameState.turn) setChessTurn(gameState.turn);
@@ -4495,7 +4498,9 @@ export default function App() {
                   if (selectedGame.id === 'ludo') {
                     // LUDO GAME CONTAINER - Fully Featured 15x15 Graphical Board
                     const handleMoveToken = (color, idx) => {
+                      if (ludoStatus !== 'active' || color !== ludoTurn || !ludoHasRolled || (gamePartner && color !== ludoPlayerColor)) return;
                       const pos = ludoTokens[color][idx];
+                      if ((!pos && ludoDiceVal !== 6) || pos === 57 || pos + ludoDiceVal > 57) return;
                       const nextPos = pos === 0 ? 1 : pos + (ludoDiceVal || 0);
                       const newTokens = { ...ludoTokens };
                       newTokens[color] = [...newTokens[color]];
@@ -4514,14 +4519,14 @@ export default function App() {
                       setLudoHasRolled(false);
                       
                       // Toggle turn if not a 6
-                      const order = ['R', 'G', 'Y', 'B'];
+                      const order = gamePartner ? ['R', 'G'] : ['R', 'G', 'Y', 'B'];
                       const nextTurn = ludoDiceVal === 6 ? color : order[(order.indexOf(color) + 1) % 4];
                       setLudoTurn(nextTurn);
 
-                      if (currentChat?.type === 'dm') {
+                      if (gamePartner) {
                         socketRef.current?.emit('game-action-sync', {
                           gameId: 'ludo',
-                          recipientId: currentChat.id,
+                          recipientId: gamePartner,
                           gameState: { tokens: newTokens, turn: nextTurn, winner: win, status: win ? 'finished' : 'active', diceVal: null, hasRolled: false }
                         });
                       }
@@ -4762,6 +4767,8 @@ export default function App() {
                         `}</style>
                         <div style={{ display: 'flex', gap: '1rem', width: '100%', justifyContent: 'center', marginBottom: '0.5rem' }}>
                           <button className="btn btn-secondary" onClick={() => {
+                            gamePartnerRef.current = null;
+                            setGamePartner(null);
                             setLudoTokens({
                               R: [0, 0, 0, 0],
                               G: [0, 0, 0, 0],
@@ -4778,7 +4785,10 @@ export default function App() {
                           </button>
                           {currentChat?.type === 'dm' && (
                             <button className="btn btn-primary" onClick={() => {
-                              socketRef.current?.emit('game-action-invite', { gameId: 'ludo', recipientId: currentChat.id, gameName: 'Ludo' });
+                              gamePartnerRef.current = currentChat.id;
+                              setGamePartner(currentChat.id);
+                              setLudoPlayerColor('R');
+                              socketRef.current?.emit('game-action-invite', { gameId: 'ludo', recipientId: gamePartner, gameName: 'Ludo' });
                               alert(`Sent Ludo invitation to ${currentChat.nickname}!`);
                             }}>
                               Invite DM Contact
@@ -4826,14 +4836,14 @@ export default function App() {
                                   </span>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                  <button className="btn btn-primary" disabled={ludoHasRolled} onClick={() => {
+                                  <button className="btn btn-primary" disabled={ludoHasRolled || ludoStatus !== 'active' || Boolean(gamePartner && ludoTurn !== ludoPlayerColor)} onClick={() => {
                                     const roll = Math.floor(Math.random() * 6) + 1;
                                     setLudoDiceVal(roll);
                                     setLudoHasRolled(true);
-                                    if (currentChat?.type === 'dm') {
+                                    if (gamePartner) {
                                       socketRef.current?.emit('game-action-sync', {
                                         gameId: 'ludo',
-                                        recipientId: currentChat.id,
+                                        recipientId: gamePartner,
                                         gameState: { diceVal: roll, turn: ludoTurn, tokens: ludoTokens, status: ludoStatus, hasRolled: true }
                                       });
                                     }
@@ -4845,17 +4855,17 @@ export default function App() {
                               </div>
 
                               {/* Pass Turn Button */}
-                              {ludoHasRolled && (
+                              {ludoHasRolled && ludoStatus === 'active' && (!gamePartner || ludoTurn === ludoPlayerColor) && (
                                 <button className="btn btn-secondary" onClick={() => {
                                   setLudoDiceVal(null);
                                   setLudoHasRolled(false);
-                                  const order = ['R', 'G', 'Y', 'B'];
+                                  const order = gamePartner ? ['R', 'G'] : ['R', 'G', 'Y', 'B'];
                                   const nextTurn = order[(order.indexOf(ludoTurn) + 1) % 4];
                                   setLudoTurn(nextTurn);
-                                  if (currentChat?.type === 'dm') {
+                                  if (gamePartner) {
                                     socketRef.current?.emit('game-action-sync', {
                                       gameId: 'ludo',
-                                      recipientId: currentChat.id,
+                                      recipientId: gamePartner,
                                       gameState: { turn: nextTurn, tokens: ludoTokens, status: ludoStatus, diceVal: null, hasRolled: false }
                                     });
                                   }
@@ -4908,6 +4918,8 @@ export default function App() {
                       <div style={{ width: '100%', maxWidth: '440px', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center' }}>
                         <div style={{ display: 'flex', gap: '1rem', width: '100%', justifyContent: 'center' }}>
                           <button className="btn btn-secondary" onClick={() => {
+                            gamePartnerRef.current = null;
+                            setGamePartner(null);
                             setChessBoard([
                               ['♜', '♞', '♝', '♛', '♚', '♝', '♞', '♜'],
                               ['♟', '♟', '♟', '♟', '♟', '♟', '♟', '♟'],
@@ -4927,7 +4939,10 @@ export default function App() {
                           </button>
                           {currentChat?.type === 'dm' && (
                             <button className="btn btn-primary" onClick={() => {
-                              socketRef.current?.emit('game-action-invite', { gameId: 'chess', recipientId: currentChat.id, gameName: 'Chess' });
+                              gamePartnerRef.current = currentChat.id;
+                              setGamePartner(currentChat.id);
+                              setChessPlayerColor('w');
+                              socketRef.current?.emit('game-action-invite', { gameId: 'chess', recipientId: gamePartner, gameName: 'Chess' });
                               alert(`Sent Chess invitation to ${currentChat.nickname}!`);
                             }}>
                               Invite DM Contact
@@ -4958,6 +4973,7 @@ export default function App() {
                                     <div 
                                       key={`${rIdx}-${cIdx}`}
                                       onClick={() => {
+                                        if (chessStatus !== 'active' || (gamePartner && chessTurn !== chessPlayerColor)) return;
                                         if (chessSelectedSquare) {
                                           const [sr, sc] = chessSelectedSquare;
                                           if (sr === rIdx && sc === cIdx) {
@@ -4967,6 +4983,7 @@ export default function App() {
                                           // Perform simple move without strict validation to support freedom of moves & easy play
                                           const newBoard = chessBoard.map(r => [...r]);
                                           const piece = newBoard[sr][sc];
+                                          if (!piece || (cell && (chessTurn === 'w' ? '♙♖♘♗♕♔' : '♟♜♞♝♛♚').includes(cell))) return;
                                           newBoard[sr][sc] = null;
                                           newBoard[rIdx][cIdx] = piece;
                                           
@@ -4975,15 +4992,15 @@ export default function App() {
                                           setChessTurn(nextTurn);
                                           setChessSelectedSquare(null);
                                           
-                                          if (currentChat?.type === 'dm') {
+                                          if (gamePartner) {
                                             socketRef.current?.emit('game-action-sync', {
                                               gameId: 'chess',
-                                              recipientId: currentChat.id,
+                                              recipientId: gamePartner,
                                               gameState: { board: newBoard, turn: nextTurn, status: chessStatus }
                                             });
                                           }
                                         } else {
-                                          if (cell) {
+                                          if (cell && (chessTurn === 'w' ? '♙♖♘♗♕♔' : '♟♜♞♝♛♚').includes(cell)) {
                                             setChessSelectedSquare([rIdx, cIdx]);
                                           }
                                         }
@@ -7590,6 +7607,8 @@ export default function App() {
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
               <button className="btn btn-primary" onClick={() => {
                 const gameName = receivedGameInvite.gameName.toLowerCase();
+                gamePartnerRef.current = receivedGameInvite.senderId;
+                setGamePartner(receivedGameInvite.senderId);
                 setSelectedGame({
                   id: gameName,
                   name: receivedGameInvite.gameName,
