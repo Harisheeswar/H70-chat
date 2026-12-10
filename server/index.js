@@ -21,7 +21,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const server = http.createServer(app);
 
-const configuredOrigins = (process.env.CLIENT_ORIGIN || process.env.CORS_ORIGIN || '')
+const configuredOrigins = (process.env.CLIENT_ORIGIN || process.env.CORS_ORIGIN || process.env.RENDER_EXTERNAL_URL || '')
   .split(',')
   .map(value => value.trim())
   .filter(Boolean);
