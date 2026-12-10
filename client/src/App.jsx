@@ -153,6 +153,8 @@ export default function App() {
   const [activeToast, setActiveToast] = useState(null);
   const [roomSearchInput, setRoomSearchInput] = useState('');
   const [selectedGame, setSelectedGame] = useState(null);
+  const [gamePartner, setGamePartner] = useState(null);
+  const gamePartnerRef = useRef(null);
   const [gameSearchQuery, setGameSearchQuery] = useState('');
   const [receivedGameInvite, setReceivedGameInvite] = useState(null); // { senderId, senderNickname, gameId, gameName }
   const [multiplayerGameRoom, setMultiplayerGameRoom] = useState(null); // { opponentId, opponentNickname, myColor, active: boolean }
@@ -1148,10 +1150,10 @@ export default function App() {
     });
 
     // 1-on-1 Calling & Room Calling signaling events
-    socket.on('call-made', async ({ offer, from, fromNickname, type }) => {
+    socket.on('call-made', async ({ offer, from, fromNickname, type, roomCall, fromSocketId }) => {
       // Check if we are in a room call, if so, treat this as a room call connection offer
-      if (currentChatRef.current && currentChatRef.current.type === 'room' && isInRoomCallRef.current) {
-        await acceptRoomCallOffer(from, offer);
+      if (roomCall) {
+        if (isInRoomCallRef.current) await acceptRoomCallOffer(from, offer, fromSocketId, fromNickname);
         return;
       }
 
@@ -1165,9 +1167,9 @@ export default function App() {
       });
     });
 
-    socket.on('answer-made', async ({ answer, socket: fromSocketId }) => {
+    socket.on('answer-made', async ({ answer, socket: fromSocketId, roomCall }) => {
       // If we are in a room call, find the matching peer connection and set remote desc
-      if (isInRoomCallRef.current && fromSocketId) {
+      if (roomCall && fromSocketId) {
         const pc = roomCallPCsRef.current[fromSocketId];
         if (pc) {
           try {
@@ -1208,26 +1210,16 @@ export default function App() {
       }
     });
 
-    socket.on('ice-candidate', async ({ candidate, from }) => {
+    socket.on('ice-candidate', async ({ candidate, from, roomCall, fromSocketId }) => {
       // If we are in a room call, route the candidate to the correct mesh peer PC
-      if (isInRoomCallRef.current && from) {
-        const peer = roomCallParticipantsRef.current.find(p => p.userId === from);
-        if (peer && roomCallPCsRef.current[peer.socketId]) {
-          const pc = roomCallPCsRef.current[peer.socketId];
-          if (pc.remoteDescription) {
-            try {
-              await pc.addIceCandidate(new RTCIceCandidate(candidate));
-            } catch (e) {
-              console.error('Error adding received room ICE candidate:', e);
-            }
-          } else {
-            if (!roomIceQueueRef.current[peer.socketId]) {
-              roomIceQueueRef.current[peer.socketId] = [];
-            }
-            roomIceQueueRef.current[peer.socketId].push(candidate);
-          }
-          return;
+      if (roomCall) {
+        const pc = roomCallPCsRef.current[fromSocketId];
+        if (pc?.remoteDescription) {
+          try { await pc.addIceCandidate(candidate); } catch (err) { console.error(err); }
+        } else {
+          (roomIceQueueRef.current[fromSocketId] ||= []).push(candidate);
         }
+        return;
       }
 
       // 1-on-1 Call candidate routing
@@ -1241,9 +1233,12 @@ export default function App() {
         } else {
           iceCandidatesQueueRef.current.push(candidate);
         }
+      } else {
+        iceCandidatesQueueRef.current.push(candidate);
       }
     });
 
+    socket.on('call-error', ({ error }) => { cleanupCall(); alert(error); });
     socket.on('call-rejected', () => {
       cleanupCall();
       alert('The call was declined.');
@@ -1292,7 +1287,8 @@ export default function App() {
       setReceivedGameInvite({ gameId, gameName, senderId, senderNickname });
     });
 
-    socket.on('game-action-sync-receive', ({ gameId, gameState }) => {
+    socket.on('game-action-sync-receive', ({ gameId, gameState, senderId }) => {
+      if (senderId !== gamePartnerRef.current) return;
       if (gameId === 'chess') {
         if (gameState.board) setChessBoard(gameState.board);
         if (gameState.turn) setChessTurn(gameState.turn);
@@ -2511,6 +2507,7 @@ export default function App() {
     try {
       const res = await fetch('/api/upload', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
         body: formData
       });
       const data = await res.json();
@@ -2579,6 +2576,7 @@ export default function App() {
         try {
           const res = await fetch('/api/upload', {
             method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
             body: formData
           });
           const data = await res.json();
@@ -2833,6 +2831,7 @@ export default function App() {
         try {
           const res = await fetch('/api/upload', {
             method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
             body: formData
           });
           const data = await res.json();
@@ -2921,6 +2920,7 @@ export default function App() {
       try {
         const res = await fetch('/api/upload', {
           method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
           body: formData
         });
         const data = await res.json();
@@ -2976,6 +2976,7 @@ export default function App() {
     };
     try {
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      localStreamRef.current = stream;
       setLocalStream(stream);
 
       // Create Ringing state
@@ -3045,6 +3046,7 @@ export default function App() {
     };
     try {
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      localStreamRef.current = stream;
       setLocalStream(stream);
 
       const peerConnection = new RTCPeerConnection({
@@ -3076,6 +3078,9 @@ export default function App() {
       };
 
       await peerConnection.setRemoteDescription(new RTCSessionDescription(callState.offer));
+      for (const candidate of iceCandidatesQueueRef.current.splice(0)) {
+        try { await peerConnection.addIceCandidate(candidate); } catch (err) { console.error(err); }
+      }
       const answer = await peerConnection.createAnswer();
       await peerConnection.setLocalDescription(answer);
 
@@ -3108,8 +3113,9 @@ export default function App() {
   };
 
   const cleanupCall = () => {
-    if (localStream) {
-      localStream.getTracks().forEach(track => track.stop());
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(track => track.stop());
+      localStreamRef.current = null;
     }
     if (peerConnectionRef.current) {
       peerConnectionRef.current.close();
@@ -3199,7 +3205,9 @@ export default function App() {
     try {
       // Default constraint: try video call
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      localStreamRef.current = stream;
       setLocalStream(stream);
+      isInRoomCallRef.current = true;
       setIsInRoomCall(true);
 
       // Notify server signaling room
@@ -3208,8 +3216,10 @@ export default function App() {
       // Fallback to audio-only if video fails/unavailable
       try {
         const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        localStreamRef.current = audioStream;
         setLocalStream(audioStream);
-        setIsInRoomCall(true);
+        isInRoomCallRef.current = true;
+      setIsInRoomCall(true);
         socketRef.current?.emit('join-room-call', { roomId: currentChat.id, type: 'audio' });
       } catch (err2) {
         alert('Failed to access microphone or camera: ' + err2.message);
@@ -3223,8 +3233,9 @@ export default function App() {
     }
 
     // Stop tracks
-    if (localStream) {
-      localStream.getTracks().forEach(track => track.stop());
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(track => track.stop());
+      localStreamRef.current = null;
     }
 
     // Close all connections
@@ -3235,6 +3246,7 @@ export default function App() {
     
     setLocalStream(null);
     setRoomCallParticipants([]);
+    isInRoomCallRef.current = false;
     setIsInRoomCall(false);
   };
 
@@ -3252,8 +3264,8 @@ export default function App() {
     roomCallPCsRef.current[targetSocketId] = pc;
 
     // Add local tracks
-    if (localStream) {
-      localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(track => pc.addTrack(track, localStreamRef.current));
     }
 
     // Track stream reception
@@ -3275,7 +3287,8 @@ export default function App() {
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         socketRef.current?.emit('ice-candidate', {
-          to: activeUsersIdBySocketId(targetSocketId), // Translate back to User ID
+          to: targetSocketId,
+          roomCall: true,
           candidate: event.candidate
         });
       }
@@ -3285,7 +3298,8 @@ export default function App() {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       socketRef.current?.emit('call-user', {
-        to: userId,
+        to: targetSocketId,
+        roomCall: true,
         offer,
         type: 'video'
       });
@@ -3297,8 +3311,9 @@ export default function App() {
     });
   };
 
-  const acceptRoomCallOffer = async (fromUserId, offer) => {
-    const peer = roomCallParticipantsRef.current.find(p => p.userId === fromUserId);
+  const acceptRoomCallOffer = async (fromUserId, offer, fromSocketId, nickname) => {
+    const peer = roomCallParticipantsRef.current.find(p => p.socketId === fromSocketId) || { socketId: fromSocketId, userId: fromUserId, nickname, stream: null };
+    setRoomCallParticipants(prev => prev.some(p => p.socketId === fromSocketId) ? prev : [...prev, peer]);
     if (!peer) {
       console.warn('Received room call offer from unknown participant:', fromUserId);
       return;
@@ -3330,7 +3345,8 @@ export default function App() {
       pc.onicecandidate = (event) => {
         if (event.candidate) {
           socketRef.current?.emit('ice-candidate', {
-            to: peer.userId,
+            to: peer.socketId,
+            roomCall: true,
             candidate: event.candidate
           });
         }
@@ -3354,7 +3370,8 @@ export default function App() {
     await pc.setLocalDescription(answer);
 
     socketRef.current?.emit('make-answer', {
-      to: peer.userId,
+      to: peer.socketId,
+      roomCall: true,
       answer
     });
   };
@@ -4481,7 +4498,9 @@ export default function App() {
                   if (selectedGame.id === 'ludo') {
                     // LUDO GAME CONTAINER - Fully Featured 15x15 Graphical Board
                     const handleMoveToken = (color, idx) => {
+                      if (ludoStatus !== 'active' || color !== ludoTurn || !ludoHasRolled || (gamePartner && color !== ludoPlayerColor)) return;
                       const pos = ludoTokens[color][idx];
+                      if ((!pos && ludoDiceVal !== 6) || pos === 57 || pos + ludoDiceVal > 57) return;
                       const nextPos = pos === 0 ? 1 : pos + (ludoDiceVal || 0);
                       const newTokens = { ...ludoTokens };
                       newTokens[color] = [...newTokens[color]];
@@ -4500,14 +4519,14 @@ export default function App() {
                       setLudoHasRolled(false);
                       
                       // Toggle turn if not a 6
-                      const order = ['R', 'G', 'Y', 'B'];
+                      const order = gamePartner ? ['R', 'G'] : ['R', 'G', 'Y', 'B'];
                       const nextTurn = ludoDiceVal === 6 ? color : order[(order.indexOf(color) + 1) % 4];
                       setLudoTurn(nextTurn);
 
-                      if (currentChat?.type === 'dm') {
+                      if (gamePartner) {
                         socketRef.current?.emit('game-action-sync', {
                           gameId: 'ludo',
-                          recipientId: currentChat.id,
+                          recipientId: gamePartner,
                           gameState: { tokens: newTokens, turn: nextTurn, winner: win, status: win ? 'finished' : 'active', diceVal: null, hasRolled: false }
                         });
                       }
@@ -4748,6 +4767,8 @@ export default function App() {
                         `}</style>
                         <div style={{ display: 'flex', gap: '1rem', width: '100%', justifyContent: 'center', marginBottom: '0.5rem' }}>
                           <button className="btn btn-secondary" onClick={() => {
+                            gamePartnerRef.current = null;
+                            setGamePartner(null);
                             setLudoTokens({
                               R: [0, 0, 0, 0],
                               G: [0, 0, 0, 0],
@@ -4764,6 +4785,9 @@ export default function App() {
                           </button>
                           {currentChat?.type === 'dm' && (
                             <button className="btn btn-primary" onClick={() => {
+                              gamePartnerRef.current = currentChat.id;
+                              setGamePartner(currentChat.id);
+                              setLudoPlayerColor('R');
                               socketRef.current?.emit('game-action-invite', { gameId: 'ludo', recipientId: currentChat.id, gameName: 'Ludo' });
                               alert(`Sent Ludo invitation to ${currentChat.nickname}!`);
                             }}>
@@ -4812,14 +4836,14 @@ export default function App() {
                                   </span>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                  <button className="btn btn-primary" disabled={ludoHasRolled} onClick={() => {
+                                  <button className="btn btn-primary" disabled={ludoHasRolled || ludoStatus !== 'active' || Boolean(gamePartner && ludoTurn !== ludoPlayerColor)} onClick={() => {
                                     const roll = Math.floor(Math.random() * 6) + 1;
                                     setLudoDiceVal(roll);
                                     setLudoHasRolled(true);
-                                    if (currentChat?.type === 'dm') {
+                                    if (gamePartner) {
                                       socketRef.current?.emit('game-action-sync', {
                                         gameId: 'ludo',
-                                        recipientId: currentChat.id,
+                                        recipientId: gamePartner,
                                         gameState: { diceVal: roll, turn: ludoTurn, tokens: ludoTokens, status: ludoStatus, hasRolled: true }
                                       });
                                     }
@@ -4831,17 +4855,17 @@ export default function App() {
                               </div>
 
                               {/* Pass Turn Button */}
-                              {ludoHasRolled && (
+                              {ludoHasRolled && ludoStatus === 'active' && (!gamePartner || ludoTurn === ludoPlayerColor) && (
                                 <button className="btn btn-secondary" onClick={() => {
                                   setLudoDiceVal(null);
                                   setLudoHasRolled(false);
-                                  const order = ['R', 'G', 'Y', 'B'];
+                                  const order = gamePartner ? ['R', 'G'] : ['R', 'G', 'Y', 'B'];
                                   const nextTurn = order[(order.indexOf(ludoTurn) + 1) % 4];
                                   setLudoTurn(nextTurn);
-                                  if (currentChat?.type === 'dm') {
+                                  if (gamePartner) {
                                     socketRef.current?.emit('game-action-sync', {
                                       gameId: 'ludo',
-                                      recipientId: currentChat.id,
+                                      recipientId: gamePartner,
                                       gameState: { turn: nextTurn, tokens: ludoTokens, status: ludoStatus, diceVal: null, hasRolled: false }
                                     });
                                   }
@@ -4894,6 +4918,8 @@ export default function App() {
                       <div style={{ width: '100%', maxWidth: '440px', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center' }}>
                         <div style={{ display: 'flex', gap: '1rem', width: '100%', justifyContent: 'center' }}>
                           <button className="btn btn-secondary" onClick={() => {
+                            gamePartnerRef.current = null;
+                            setGamePartner(null);
                             setChessBoard([
                               ['♜', '♞', '♝', '♛', '♚', '♝', '♞', '♜'],
                               ['♟', '♟', '♟', '♟', '♟', '♟', '♟', '♟'],
@@ -4913,6 +4939,9 @@ export default function App() {
                           </button>
                           {currentChat?.type === 'dm' && (
                             <button className="btn btn-primary" onClick={() => {
+                              gamePartnerRef.current = currentChat.id;
+                              setGamePartner(currentChat.id);
+                              setChessPlayerColor('w');
                               socketRef.current?.emit('game-action-invite', { gameId: 'chess', recipientId: currentChat.id, gameName: 'Chess' });
                               alert(`Sent Chess invitation to ${currentChat.nickname}!`);
                             }}>
@@ -4944,6 +4973,7 @@ export default function App() {
                                     <div 
                                       key={`${rIdx}-${cIdx}`}
                                       onClick={() => {
+                                        if (chessStatus !== 'active' || (gamePartner && chessTurn !== chessPlayerColor)) return;
                                         if (chessSelectedSquare) {
                                           const [sr, sc] = chessSelectedSquare;
                                           if (sr === rIdx && sc === cIdx) {
@@ -4953,6 +4983,7 @@ export default function App() {
                                           // Perform simple move without strict validation to support freedom of moves & easy play
                                           const newBoard = chessBoard.map(r => [...r]);
                                           const piece = newBoard[sr][sc];
+                                          if (!piece || (cell && (chessTurn === 'w' ? '♙♖♘♗♕♔' : '♟♜♞♝♛♚').includes(cell))) return;
                                           newBoard[sr][sc] = null;
                                           newBoard[rIdx][cIdx] = piece;
                                           
@@ -4961,15 +4992,15 @@ export default function App() {
                                           setChessTurn(nextTurn);
                                           setChessSelectedSquare(null);
                                           
-                                          if (currentChat?.type === 'dm') {
+                                          if (gamePartner) {
                                             socketRef.current?.emit('game-action-sync', {
                                               gameId: 'chess',
-                                              recipientId: currentChat.id,
+                                              recipientId: gamePartner,
                                               gameState: { board: newBoard, turn: nextTurn, status: chessStatus }
                                             });
                                           }
                                         } else {
-                                          if (cell) {
+                                          if (cell && (chessTurn === 'w' ? '♙♖♘♗♕♔' : '♟♜♞♝♛♚').includes(cell)) {
                                             setChessSelectedSquare([rIdx, cIdx]);
                                           }
                                         }
@@ -6220,6 +6251,7 @@ export default function App() {
                     try {
                       const res = await fetch('/api/upload', {
                         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
                         body: formData
                       });
                       const data = await res.json();
@@ -6472,6 +6504,7 @@ export default function App() {
                     try {
                       const res = await fetch('/api/upload', {
                         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
                         body: formData
                       });
                       const data = await res.json();
@@ -7574,6 +7607,8 @@ export default function App() {
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
               <button className="btn btn-primary" onClick={() => {
                 const gameName = receivedGameInvite.gameName.toLowerCase();
+                gamePartnerRef.current = receivedGameInvite.senderId;
+                setGamePartner(receivedGameInvite.senderId);
                 setSelectedGame({
                   id: gameName,
                   name: receivedGameInvite.gameName,
@@ -7617,7 +7652,7 @@ export default function App() {
                   gameState: {
                     board: gameName === 'chess' ? [
                       ['♜', '♞', '♝', '♛', '♚', '♝', '♞', '♜'],
-                      ['♟', 'pure_pawn', '♟', '♟', '♟', '♟', '♟', '♟'],
+                      ['♟', '♟', '♟', '♟', '♟', '♟', '♟', '♟'],
                       [null, null, null, null, null, null, null, null],
                       [null, null, null, null, null, null, null, null],
                       [null, null, null, null, null, null, null, null],

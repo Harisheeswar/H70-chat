@@ -25,3 +25,14 @@ jobs:
         run: node --check server/index.js
       - name: Build client
         run: npm run build
+      - name: Smoke test server startup
+        run: |
+          NODE_ENV=production JWT_SECRET=ci-test-only-secret PORT=5050 npm start > /tmp/h70-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:5050/api/health; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/h70-server.log
+          exit 1
