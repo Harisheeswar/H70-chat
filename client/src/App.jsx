@@ -2511,6 +2511,7 @@ export default function App() {
     try {
       const res = await fetch('/api/upload', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
         body: formData
       });
       const data = await res.json();
@@ -2579,6 +2580,7 @@ export default function App() {
         try {
           const res = await fetch('/api/upload', {
             method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
             body: formData
           });
           const data = await res.json();
@@ -2833,6 +2835,7 @@ export default function App() {
         try {
           const res = await fetch('/api/upload', {
             method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
             body: formData
           });
           const data = await res.json();
@@ -2921,6 +2924,7 @@ export default function App() {
       try {
         const res = await fetch('/api/upload', {
           method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
           body: formData
         });
         const data = await res.json();
@@ -6220,6 +6224,7 @@ export default function App() {
                     try {
                       const res = await fetch('/api/upload', {
                         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
                         body: formData
                       });
                       const data = await res.json();
@@ -6472,6 +6477,7 @@ export default function App() {
                     try {
                       const res = await fetch('/api/upload', {
                         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
                         body: formData
                       });
                       const data = await res.json();
