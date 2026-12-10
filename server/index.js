@@ -907,7 +907,8 @@ io.on('connection', async (socket) => {
     if (recipientSocketId) {
       io.to(recipientSocketId).emit('game-action-sync-receive', {
         gameId,
-        gameState
+        gameState,
+        senderId: user.id
       });
     }
   });
