@@ -51,7 +51,7 @@ if (!JWT_SECRET) {
   console.warn('WARNING: JWT_SECRET is not set. Configure it before deploying publicly.');
 }
 
-const EFFECTIVE_JWT_SECRET = JWT_SECRET || 'dev-only-change-me';
+const EFFECTIVE_JWT_SECRET = JWT_SECRET || crypto.randomBytes(32).toString('hex');
 
 // Setup directories
 const uploadsDir = path.join(__dirname, 'uploads');
@@ -173,7 +173,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
   const resetToken = crypto.randomBytes(32).toString('hex');
   db.createResetToken(email, resetToken);
 
-  const origin = req.get('origin') || process.env.CLIENT_ORIGIN || 'https://h70-chat.onrender.com';
+  const origin = configuredOrigins[0] || (isProduction ? 'https://h70-chat.onrender.com' : 'http://localhost:5173');
   const resetUrl = `${origin}/reset-password?token=${resetToken}`;
 
   let emailSent = false;
@@ -1321,6 +1321,14 @@ app.use(express.static(clientDistPath, {
     }
   }
 }));
+
+app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found' }));
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err instanceof multer.MulterError) return res.status(400).json({ error: err.message });
+  console.error(err.message);
+  res.status(500).json({ error: 'Request failed' });
+});
 
 app.get('*', (req, res) => {
   const indexHtml = path.join(clientDistPath, 'index.html');
